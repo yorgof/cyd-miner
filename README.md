@@ -143,6 +143,16 @@ gcc -O2 -Imain -o host_test test/host_test.c main/sha256.c main/work.c
 python3 test/pool_e2e.py <host> <port> <address> ./host_test   # mine and submit one share
 ```
 
+So do the pool message decoding, the setup network's DNS answers and the checks on
+settings from the web page, with [cJSON](https://github.com/DaveGamble/cJSON) from the
+system (`libcjson-dev` on Debian and Ubuntu):
+
+```sh
+gcc -O2 -Imain -I/usr/include/cjson -o logic_test test/logic_test.c main/stratum_msg.c \
+    main/dns_answer.c main/settings_form.c main/work.c main/sha256.c -lcjson
+./logic_test
+```
+
 ## Tuning the hardware loop
 
 The waits in `main/sha_hw_scan.S` come from a bench that runs on the board in place of

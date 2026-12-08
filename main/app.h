@@ -48,6 +48,9 @@ extern settings_t g_settings;
 /* False until a WiFi network and a payout address have been saved. */
 bool settings_load(void);
 bool settings_save(const settings_t *s);
+/* settings_form.c: applies settings sent as JSON (a cJSON object) to s; returns what is wrong with them, or NULL. */
+struct cJSON;
+const char *settings_apply(const struct cJSON *j, settings_t *s);
 /* Makes the next start, if it is a restart, come up in setup mode. */
 void settings_request_setup(void);
 bool settings_take_setup_request(void);
@@ -78,6 +81,8 @@ uint32_t stratum_generation(void);
 /* Hands out a fresh header template; false while there is no job, or no difficulty for it. */
 bool stratum_get_work(uint32_t *generation, work_t *work);
 void stratum_submit(const work_t *work, uint32_t nonce);
+/* WiFi went down: ends the pool session now instead of when it times out. */
+void stratum_wifi_lost(void);
 
 /* miner.c, stats.c, ui.c */
 void miner_start(void);
