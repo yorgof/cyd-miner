@@ -7,22 +7,92 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "app.h"
 #include "config.h"
 
 static const char *TAG = "net";
 
+/*
+ * An uploaded firmware is kept once it has been up this long and on the
+ * network; one that crashes or restarts before then is undone by the
+ * bootloader. The pool is not waited for: one that is down would undo a good
+ * update.
+ */
+#define CONFIRM_AFTER_SECONDS 60
+/* Longest wait between attempts to join the network, after one that failed. */
+#define RETRY_MAX_SECONDS 60
+
+static void confirm_if_online(void *arg)
+{
+    state_lock();
+    bool online = g_state.wifi_connected;
+    state_unlock();
+    if (online) web_confirm_firmware(); /* if not, the next address does it */
+}
+
+/* On each new address: confirm now, or once the device has been up long enough. */
+static void confirm_firmware_soon(void)
+{
+    static esp_timer_handle_t timer;
+    const esp_timer_create_args_t args = {.callback = confirm_if_online, .name = "confirm"};
+    int64_t left = CONFIRM_AFTER_SECONDS * 1000000LL - esp_timer_get_time();
+
+    if (left <= 0) {
+        web_confirm_firmware();
+    } else if (!timer && esp_timer_create(&args, &timer) == ESP_OK) {
+        esp_timer_start_once(timer, left);
+    }
+}
+
+static void connect_now(void *arg)
+{
+    esp_wifi_connect();
+}
+
+/*
+ * Straight back after a drop, then waits that double up to RETRY_MAX_SECONDS
+ * while attempts fail, as they do with a wrong password or the router off.
+ */
+static void retry(int reason)
+{
+    static esp_timer_handle_t timer;
+    static int failures;
+    const esp_timer_create_args_t args = {.callback = connect_now, .name = "wifi_retry"};
+
+    if (reason < 0) { /* joined: the next drop is retried at once */
+        failures = 0;
+        return;
+    }
+    int wait = failures == 0 ? 0 : failures < 6 ? 1 << failures : RETRY_MAX_SECONDS; /* 0, 2, 4 ... 32, 60 */
+    failures++;
+    if (!wait) {
+        ESP_LOGW(TAG, "disconnected (reason %d), retrying", reason);
+        esp_wifi_connect();
+        return;
+    }
+    ESP_LOGW(TAG, "could not join (reason %d), retrying in %d s", reason, wait);
+    if (!timer && esp_timer_create(&args, &timer) != ESP_OK) {
+        esp_wifi_connect();
+        return;
+    }
+    esp_timer_stop(timer); /* in case one is still pending */
+    esp_timer_start_once(timer, wait * 1000000LL);
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *ev = data;
         state_lock();
+        bool was_connected = g_state.wifi_connected;
         g_state.wifi_connected = false;
         state_unlock();
-        ESP_LOGW(TAG, "disconnected, retrying");
-        esp_wifi_connect();
+        if (was_connected) stratum_wifi_lost();
+        retry(ev->reason);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = data;
         state_lock();
@@ -30,7 +100,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         g_state.wifi_connected = true;
         state_unlock();
         ESP_LOGI(TAG, "connected, ip %s", g_state.ip);
-        web_confirm_firmware();
+        retry(-1);
+        confirm_firmware_soon();
     }
 }
 

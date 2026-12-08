@@ -29,13 +29,13 @@ static const uint8_t rest_seconds[2] = {1, 3};
 static uint32_t hw_candidates, hw_wrong;
 
 /* Records a hash that got through the first filter and submits it if it is a share. */
-static void candidate(const work_t *work, uint32_t w3, const uint32_t digest[8], double difficulty)
+static void candidate(const work_t *work, uint32_t w3, const uint32_t digest[8])
 {
     double d = digest_difficulty(digest);
     state_lock();
     if (d > g_state.best_diff) g_state.best_diff = d;
     state_unlock();
-    if (d >= difficulty) {
+    if (d >= work->difficulty) {
         ESP_LOGI(TAG, "share found, difficulty %g", d);
         stratum_submit(work, __builtin_bswap32(w3));
     }
@@ -47,7 +47,7 @@ static void candidate(const work_t *work, uint32_t w3, const uint32_t digest[8],
  * software, so a wrong one from the hardware is never submitted, and the share
  * of candidates that do not check out says how many hashes the loop gets wrong.
  */
-static bool confirm(const work_t *work, uint32_t w3, double difficulty)
+static bool confirm(const work_t *work, uint32_t w3)
 {
     static uint32_t seen, unconfirmed;
     uint32_t digest[8];
@@ -55,7 +55,7 @@ static bool confirm(const work_t *work, uint32_t w3, double difficulty)
 
     hw_candidates++;
     if (ok) {
-        candidate(work, w3, digest, difficulty);
+        candidate(work, w3, digest);
     } else {
         hw_wrong++;
         unconfirmed++;
@@ -93,7 +93,6 @@ static void miner_task(void *arg)
     const char *hw = NULL;
     work_t work;
     uint32_t gen, digest[8];
-    double difficulty;
     TickType_t last_rest = xTaskGetTickCount();
 
     if (id == 1) {
@@ -103,11 +102,11 @@ static void miner_task(void *arg)
     }
 
     for (;;) {
-        if (g_state.updating || !stratum_get_work(&gen, &work, &difficulty)) {
+        if (g_state.updating || !stratum_get_work(&gen, &work)) {
             vTaskDelay(pdMS_TO_TICKS(200));
             continue;
         }
-        uint32_t filter = difficulty_filter(difficulty);
+        uint32_t filter = difficulty_filter(work.difficulty);
         sha_scan_t scan = {.pad = 0x80000000};
         memcpy(scan.block1, work.block1, sizeof(scan.block1));
         memcpy(scan.tail, work.tail, sizeof(scan.tail));
@@ -115,7 +114,7 @@ static void miner_task(void *arg)
             if (hw) {
                 scan.count = 0x1000;
                 while (sha_hw_scan(&scan)) {
-                    if (confirm(&work, scan.w3 - 1, difficulty)) continue;
+                    if (confirm(&work, scan.w3 - 1)) continue;
                     hw = g_state.hw_loop = sha_hw_step_down();
                     ESP_LOGW(TAG, "switching to %s%s", hw ? "the hardware loop: " : "software", hw ? hw : "");
                     if (!hw) break;
@@ -124,7 +123,7 @@ static void miner_task(void *arg)
             } else {
                 do {
                     uint32_t top = sha256_mine(work.midstate, work.tail, scan.w3, digest);
-                    if (__builtin_bswap32(top) <= filter) candidate(&work, scan.w3, digest, difficulty);
+                    if (__builtin_bswap32(top) <= filter) candidate(&work, scan.w3, digest);
                 } while (++scan.w3 & 0xFFF);
             }
             if ((scan.w3 & 0xFFF) == 0) g_state.hashes[id] += 0x1000;

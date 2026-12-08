@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define JOB_ID_MAX 32
+#define JOB_ID_MAX 64
 #define COINBASE_MAX 1024
 #define MERKLE_MAX 20
 
@@ -16,6 +16,7 @@ typedef struct {
     size_t coinbase_len, en2_off, en2_size;
     uint8_t branch[MERKLE_MAX][32];
     int n_branch;
+    double difficulty; /* share difficulty for this job; 0 until the pool has set one */
 } job_t;
 
 /* One header template: all that the hashing loop and a share submit need. */
@@ -26,6 +27,8 @@ typedef struct {
     uint32_t block1[16]; /* first 64 header bytes as big-endian words */
     uint32_t midstate[8]; /* SHA-256 state after block1 */
     uint32_t tail[3];
+    double difficulty; /* from the job */
+    uint32_t session;  /* pool connection the job came from; set by stratum.c */
 } work_t;
 
 bool job_build(job_t *job, const char *job_id, const char *prevhash, const char *coinb1,
