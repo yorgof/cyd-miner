@@ -75,8 +75,8 @@ int web_idle_seconds(void);
 /* stratum.c */
 void stratum_start(void);
 uint32_t stratum_generation(void);
-/* Hands out a fresh header template; false while there is no job. */
-bool stratum_get_work(uint32_t *generation, work_t *work, double *difficulty);
+/* Hands out a fresh header template; false while there is no job, or no difficulty for it. */
+bool stratum_get_work(uint32_t *generation, work_t *work);
 void stratum_submit(const work_t *work, uint32_t nonce);
 
 /* miner.c, stats.c, ui.c */

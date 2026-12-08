@@ -99,8 +99,9 @@ stats screen in a browser. The page shows what the screens show, and has:
   password for the page. Saving restarts the board.
 - **Firmware**: upload a `cyd-miner-<version>-ota.bin` from the releases page to
   update. Settings are kept. Mining pauses for the few seconds the upload takes.
-  If the new firmware does not start, or does not get as far as joining the network,
-  the board goes back to the one it was running at the next restart.
+  If the new firmware does not start, or restarts before it has been on the network
+  for a minute, the board goes back to the one it was running. Leave it alone for
+  that first minute: a restart then, from saving settings for example, also goes back.
 
 The page is plain HTTP and only answers when addressed by the board's IP address.
 Without a password, anyone on your network can change the payout address. With one,
@@ -138,7 +139,7 @@ The hashing and Stratum job code builds on a PC:
 
 ```sh
 gcc -O2 -Imain -o host_test test/host_test.c main/sha256.c main/work.c
-./host_test                                                    # genesis block self-test
+./host_test                                                    # known-block self-tests
 python3 test/pool_e2e.py <host> <port> <address> ./host_test   # mine and submit one share
 ```
 

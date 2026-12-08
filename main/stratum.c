@@ -24,6 +24,10 @@ static job_t job;
 static bool have_job;
 static volatile uint32_t generation;
 static uint32_t en2_counter, submit_id;
+/* Bumped for each pool connection: a share found on work from an earlier one is not sent. */
+static uint32_t session_id;
+/* The last mining.set_difficulty, for the next job; 0 until the pool sends one. */
+static double next_diff;
 static char extranonce1[64];
 static size_t en2_size;
 static char line[LINE_BUF];
@@ -44,30 +48,39 @@ uint32_t stratum_generation(void)
     return generation;
 }
 
-bool stratum_get_work(uint32_t *gen, work_t *work, double *difficulty)
+bool stratum_get_work(uint32_t *gen, work_t *work)
 {
     bool ok;
     xSemaphoreTake(job_lock, portMAX_DELAY);
-    ok = have_job;
+    /* without a difficulty, every hash would count as a share */
+    ok = have_job && job.difficulty > 0;
     if (ok) {
         *gen = generation;
         work_build(&job, en2_counter++, work);
+        work->session = session_id;
     }
     xSemaphoreGive(job_lock);
-    if (ok) {
-        state_lock();
-        *difficulty = g_state.pool_diff;
-        state_unlock();
-    }
     return ok;
+}
+
+static void show_difficulty(double d)
+{
+    state_lock();
+    g_state.pool_diff = d;
+    state_unlock();
 }
 
 void stratum_submit(const work_t *work, uint32_t nonce)
 {
     char msg[384];
     xSemaphoreTake(job_lock, portMAX_DELAY);
+    bool current = work->session == session_id;
     uint32_t id = SUBMIT_ID_BASE + submit_id++;
     xSemaphoreGive(job_lock);
+    if (!current) {
+        ESP_LOGW(TAG, "share not sent, it is from an earlier pool connection");
+        return;
+    }
     snprintf(msg, sizeof(msg),
              "{\"id\":%u,\"method\":\"mining.submit\",\"params\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%08x\"]}\n",
              (unsigned)id, user, work->job_id, work->en2_hex, work->ntime_hex, (unsigned)nonce);
@@ -98,9 +111,11 @@ static void on_notify(const cJSON *params)
 
     xSemaphoreTake(job_lock, portMAX_DELAY);
     have_job = job_build(&job, f[0], f[1], f[2], extranonce1, en2_size, f[3], branches, n, f[4], f[5], f[6]);
+    job.difficulty = next_diff; /* a set_difficulty applies from the next job on */
     generation++;
     xSemaphoreGive(job_lock);
-    if (!have_job) ESP_LOGE(TAG, "could not use job %s", f[0]);
+    if (have_job) show_difficulty(next_diff);
+    else ESP_LOGE(TAG, "could not use job %s", f[0]);
 }
 
 static void on_message(const char *text)
@@ -121,11 +136,17 @@ static void on_message(const char *text)
         } else if (!strcmp(method->valuestring, "mining.set_difficulty")) {
             const cJSON *d = cJSON_GetArrayItem(params, 0);
             if (cJSON_IsNumber(d) && d->valuedouble > 0) {
-                state_lock();
-                g_state.pool_diff = d->valuedouble;
-                state_unlock();
-                generation++; /* make the miners pick up the new target */
-                ESP_LOGI(TAG, "difficulty %g", d->valuedouble);
+                next_diff = d->valuedouble;
+                ESP_LOGI(TAG, "difficulty %g", next_diff);
+                /* A job that came before any difficulty is not mined; give it this one. */
+                xSemaphoreTake(job_lock, portMAX_DELAY);
+                bool waiting = have_job && job.difficulty <= 0;
+                if (waiting) {
+                    job.difficulty = next_diff;
+                    generation++;
+                }
+                xSemaphoreGive(job_lock);
+                if (waiting) show_difficulty(next_diff);
             }
         }
     } else if (cJSON_IsNumber(id)) {
@@ -187,6 +208,8 @@ static void session(void)
     size_t used = 0;
 
     extranonce1[0] = 0;
+    next_diff = 0; /* this pool's difficulty is not known yet */
+    show_difficulty(0);
     snprintf(hello, sizeof(hello),
              "{\"id\":1,\"method\":\"mining.subscribe\",\"params\":[\"cyd-miner/%s\"]}\n"
              "{\"id\":2,\"method\":\"mining.suggest_difficulty\",\"params\":[%g]}\n"
@@ -226,6 +249,9 @@ static void stratum_task(void *arg)
 
         int s = wifi ? pool_connect() : -1;
         if (s >= 0) {
+            xSemaphoreTake(job_lock, portMAX_DELAY);
+            session_id++;
+            xSemaphoreGive(job_lock);
             xSemaphoreTake(tx_lock, portMAX_DELAY);
             sock = s;
             xSemaphoreGive(tx_lock);

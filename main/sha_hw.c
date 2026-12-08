@@ -1,7 +1,21 @@
 /* SHA-256 on the ESP32's hardware accelerator, driven directly for mining. */
+#include "sdkconfig.h"
 #include "soc/dport_reg.h"
 #include "soc/hwcrypto_reg.h"
 #include "sha256.h"
+
+/*
+ * The miner takes the engine without asking for it. Anything else on it would
+ * get wrong hashes, and bus traffic from the AES and big-number engines makes
+ * the miner's loop drop some. sdkconfig.defaults turns these off, but only for
+ * an sdkconfig made after it: delete sdkconfig and build again.
+ */
+#if CONFIG_MBEDTLS_HARDWARE_SHA
+#error "mbedTLS uses the hardware SHA engine the miner drives: set CONFIG_MBEDTLS_HARDWARE_SHA=n"
+#endif
+#if CONFIG_MBEDTLS_HARDWARE_AES || CONFIG_MBEDTLS_HARDWARE_MPI
+#warning "mbedTLS on the hardware AES or big-number engine makes the fast SHA loop get hashes wrong"
+#endif
 
 #define TEXT ((volatile uint32_t *)SHA_TEXT_BASE)
 #define REG(addr) (*(volatile uint32_t *)(addr))

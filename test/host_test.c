@@ -1,7 +1,7 @@
 /*
  * Host-side check of the hashing and Stratum job code (no ESP32 needed).
  *
- *   host_test                  self-test against the genesis block
+ *   host_test                  self-test: the genesis block, and block 100000 built from a Stratum job
  *   host_test mine <diff> <job_id> <prevhash> <coinb1> <extranonce1> <en2_size>
  *             <coinb2> <version> <nbits> <ntime> [branch...]
  *                              finds one share, prints "<en2> <ntime> <nonce> <difficulty>"
@@ -57,9 +57,45 @@ static int self_test(void)
     return fail;
 }
 
+/*
+ * Block 100000 as a Stratum job: its coinbase split around an extranonce1 and
+ * a 4-byte extranonce2, and the merkle branch of the coinbase. Built into a
+ * header and hashed with the block's nonce, it has to give the block's hash.
+ */
+static int job_test(void)
+{
+    static const char *branches[] = {
+        "c40297f730dd7b5a99567eb8d27b78758f607507c52292d02d4031895b52f2ff",
+        "49aef42d78e3e9999c9e6ec9e1dddd6cb880bf3b076a03be1318ca789089308e",
+    };
+    static const char *expect = "000000000003ba27aa200b1cecaad478d2b00432346c3f1f3986da1afd33e506";
+    static job_t job;
+    work_t work;
+    uint32_t digest[8];
+    char hex[65];
+
+    if (!job_build(&job, "100000", "1901125004612a1701c3a621d930d31d36b607df1fccc2160002d01c00000000",
+                   "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff08",
+                   "044c8604", 4,
+                   "ffffffff0100f2052a010000004341041b0e8c2567c12536aa13357b79a073dc4444acb83c4ec7a0e2f99dd7457516c58"
+                   "17242da796924ca4e99947d087fedf9ce467cb9f7c6287078f801df276fdf84ac00000000",
+                   branches, 2, "00000001", "1b04864c", "4d1b2237")) {
+        printf("job_build    FAIL\n");
+        return 1;
+    }
+    job.difficulty = 0.5;
+    work_build(&job, 0x0206021bu, &work); /* extranonce2 bytes 1b 02 06 02 */
+    sha256_mine(work.midstate, work.tail, 0x0f2b5710u, digest);
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", (uint8_t)(digest[7 - i / 4] >> (8 * (i % 4))));
+    int ok = !strcmp(hex, expect) && !strcmp(work.en2_hex, "1b020602") && !strcmp(work.ntime_hex, "4d1b2237") &&
+             !strcmp(work.job_id, "100000") && work.difficulty == 0.5;
+    printf("job          %s %s\n", hex, ok ? "ok" : "FAIL");
+    return !ok;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc < 2) return self_test();
+    if (argc < 2) return self_test() | job_test();
     if (strcmp(argv[1], "mine") || argc < 12) {
         fprintf(stderr, "bad arguments\n");
         return 2;

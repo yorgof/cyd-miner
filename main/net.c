@@ -7,11 +7,42 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "app.h"
 #include "config.h"
 
 static const char *TAG = "net";
+
+/*
+ * An uploaded firmware is kept once it has been up this long and on the
+ * network; one that crashes or restarts before then is undone by the
+ * bootloader. The pool is not waited for: one that is down would undo a good
+ * update.
+ */
+#define CONFIRM_AFTER_SECONDS 60
+
+static void confirm_if_online(void *arg)
+{
+    state_lock();
+    bool online = g_state.wifi_connected;
+    state_unlock();
+    if (online) web_confirm_firmware(); /* if not, the next address does it */
+}
+
+/* On each new address: confirm now, or once the device has been up long enough. */
+static void confirm_firmware_soon(void)
+{
+    static esp_timer_handle_t timer;
+    const esp_timer_create_args_t args = {.callback = confirm_if_online, .name = "confirm"};
+    int64_t left = CONFIRM_AFTER_SECONDS * 1000000LL - esp_timer_get_time();
+
+    if (left <= 0) {
+        web_confirm_firmware();
+    } else if (!timer && esp_timer_create(&args, &timer) == ESP_OK) {
+        esp_timer_start_once(timer, left);
+    }
+}
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -30,7 +61,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         g_state.wifi_connected = true;
         state_unlock();
         ESP_LOGI(TAG, "connected, ip %s", g_state.ip);
-        web_confirm_firmware();
+        confirm_firmware_soon();
     }
 }
 

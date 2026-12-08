@@ -108,6 +108,7 @@ void work_build(const job_t *job, uint64_t extranonce2, work_t *work)
 
     strcpy(work->job_id, job->job_id);
     strcpy(work->ntime_hex, job->ntime_hex);
+    work->difficulty = job->difficulty;
 }
 
 double digest_difficulty(const uint32_t digest[8])

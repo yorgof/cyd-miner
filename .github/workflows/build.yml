@@ -12,7 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Hashing and Stratum job self-test
         run: |
-          gcc -O2 -Wall -Wextra -Imain -o host_test test/host_test.c main/sha256.c main/work.c
+          gcc -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -Imain -o host_test test/host_test.c main/sha256.c main/work.c
           ./host_test
 
   firmware:
